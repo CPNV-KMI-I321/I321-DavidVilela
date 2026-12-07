@@ -1,3 +1,77 @@
-@startuml
-' TODO : produire le diagramme demandé dans le README.
+@startuml composants
+title Composants et frontière réseau
+actor Client
+node "Processus Pizzas — port 3001" {
+  component "Routes / Contrôleurs" as PC
+  component "Service Pizzas" as PS
+  component "Client HTTP Ingrédients" as HC
+  component "Entités Pizzas / Composition" as PE
+  database "SQLite Pizzas" as PD
+}
+node "Processus Ingrédients — port 3002" {
+  component "Routes / Contrôleurs / Service" as IS
+  component "Entité Ingredient" as IE
+  database "SQLite Ingrédients" as ID
+}
+Client --> PC : HTTP
+PC --> PS
+PS --> HC : vérifier les identifiants
+PS --> PE : transaction locale après validation
+PE --> PD : SQL
+HC --> IS : frontière réseau HTTP GET
+AbortSignal.timeout (2000 ms par défaut)
+IS --> IE
+IE --> ID : SQL
+note bottom of HC
+404 distant → 400 métier
+Panne, timeout, JSON ou identifiant invalide → 503
+end note
+@enduml
+
+@startuml sequence
+title Création ou modification d’une pizza
+actor Client
+participant "API Pizzas" as P
+participant "Client HTTP" as H
+box "Processus distant — frontière réseau"
+participant "API Ingrédients" as I
+database "SQLite Ingrédients" as DI
+end box
+database "SQLite Pizzas" as DP
+
+Client -> P : POST /api/pizzas ou PUT /api/pizzas/:id
+P -> P : valider les données et les identifiants
+P -> H : ensureExist(ingredientIds)
+note over P,H : Aucune transaction SQL ouverte pendant HTTP
+loop Pour chaque identifiant
+  H -> I : GET /api/ingredients/:id
+avec délai HTTP_TIMEOUT_MS
+  I -> DI : SELECT par identifiant
+  DI --> I : ingrédient ou absence
+  alt Ingrédient inexistant
+    I --> H : 404
+    break Erreur métier
+      H --> P : erreur 400
+      P --> Client : 400 — ingrédient inexistant
+    end
+  else Panne, timeout, statut inattendu ou JSON / id invalide
+    I --> H : échec ou réponse invalide
+    break Service indisponible
+      H --> P : erreur 503
+      P --> Client : 503 — aucune écriture
+    end
+  else Ingrédient valide
+    I --> H : 200 et JSON avec l’identifiant demandé
+  end
+end
+H --> P : tous les ingrédients existent
+P -> DP : BEGIN
+P -> DP : vérifier unicité, écrire pizza et composition
+alt Écritures réussies
+  P -> DP : COMMIT
+  P --> Client : POST 201 + Location ou PUT 200, pizza JSON
+else Erreur SQL ou conflit de nom
+  P -> DP : ROLLBACK
+  P --> Client : 500 ou 409
+end
 @enduml

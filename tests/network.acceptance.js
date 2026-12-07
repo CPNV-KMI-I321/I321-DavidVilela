@@ -55,3 +55,19 @@ test('réponse interservice mal formée : 503', async () => {
     await new Promise(resolve => broken.close(resolve));
   }
 });
+
+test('identifiant reçu différent : 503 et aucune pizza créée', async () => {
+  const wrongId = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ id: 2, name: 'Autre ingrédient', price: 1 }));
+  });
+  wrongId.listen(0, '127.0.0.1');
+  await once(wrongId, 'listening');
+  process.env.INGREDIENTS_API_URL = `http://127.0.0.1:${wrongId.address().port}`;
+  try {
+    assert.equal((await createPizza('Identifiant incorrect')).status, 503);
+    assert.deepEqual(await (await fetch(`${base}/api/pizzas`)).json(), []);
+  } finally {
+    await new Promise(resolve => wrongId.close(resolve));
+  }
+});
